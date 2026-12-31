@@ -11,12 +11,11 @@ I kept giving Claude Code a task, moving on to something else, and coming back m
 | a timer | working |
 | Allow? / Question / Review plan / Input | waiting for you |
 | Done / Error | finished |
-| Ready | waiting for your next prompt |
 
 - One line per session, with a sound when one needs you or finishes
 - Click a row to jump to its terminal, hover to see the task
 - Drag it anywhere, right-click to mute or quit
-- Hidden when no session is open
+- A session that is only waiting for your next prompt is hidden, and so is the island when there's nothing to show
 - One small exe, nothing else to install
 
 ## Install

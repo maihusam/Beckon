@@ -268,6 +268,8 @@ class Row
     public void Show(Session s)
     {
         Data = s;
+        // A session that is only waiting for your next prompt stays out of sight.
+        Box.Visibility = s.state == "idle" ? Visibility.Collapsed : Visibility.Visible;
         status.Text = Word(s);
         string key = s.state + "|" + s.detail + "|" + s.task + "|" + s.cwd;
         if (key == painted) return;
@@ -300,7 +302,7 @@ class Row
             case "working": return Ui.Age(s);
             case "done": return "Done";
             case "error": return "Error";
-            default: return "Ready"; // waiting for your next prompt
+            default: return ""; // idle rows are hidden
         }
     }
 }
@@ -525,7 +527,7 @@ class Island : Window
                 alert = s.state;
         }
         first = false;
-        panel.Visibility = sessions.Count == 0 ? Visibility.Collapsed : Visibility.Visible; // nothing to show, nothing on screen
+        panel.Visibility = sessions.All(s => s.state == "idle") ? Visibility.Collapsed : Visibility.Visible; // nothing to show, nothing on screen
         if (alert != null && !muted) Chime(alert);
 
         IntPtr h = new WindowInteropHelper(this).Handle;
