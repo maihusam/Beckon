@@ -13,6 +13,7 @@ I kept giving Claude Code a task, moving on to something else, and coming back m
 | Done / Error | finished |
 
 - One line per session, with a sound when one needs you or finishes
+- Folds into a thin line in the session colors, and opens when you hover it
 - Click a row to jump to its terminal, hover to see the task
 - Drag it anywhere, right-click to mute or quit
 - A session that is only waiting for your next prompt is hidden, and so is the island when there's nothing to show

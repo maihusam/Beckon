@@ -18,6 +18,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Documents;
 using System.Windows.Interop;
@@ -286,9 +287,7 @@ class Row
         string pulse = s.state == "needs" || s.state == "working" ? s.state : "";
         if (pulse == pulsing) return;
         pulsing = pulse;
-        dot.BeginAnimation(UIElement.OpacityProperty, pulse == "" ? null :
-            new DoubleAnimation(1, 0.25, TimeSpan.FromSeconds(pulse == "needs" ? 0.45 : 1.2))
-            { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+        Ui.Pulse(dot, pulse);
     }
 
     // One word on the right: what you need to do, or how long it has been working.
@@ -333,6 +332,14 @@ static class Ui
         }
     }
 
+    // Fast blink when it needs you, slow breathing while it works, steady otherwise.
+    public static void Pulse(UIElement element, string state)
+    {
+        element.BeginAnimation(UIElement.OpacityProperty, state != "needs" && state != "working" ? null :
+            new DoubleAnimation(1, 0.25, TimeSpan.FromSeconds(state == "needs" ? 0.45 : 1.2))
+            { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+    }
+
     public static string Project(Session s)
     {
         string dir = (s.cwd ?? "").TrimEnd('\\', '/');
@@ -356,6 +363,14 @@ class Island : Window
 
     readonly Border panel = new Border { Width = PanelWidth, Padding = new Thickness(3) };
     readonly StackPanel list = new StackPanel();
+    // Folded away, the island is just this line: one colored piece per session.
+    readonly UniformGrid strip = new UniformGrid { Rows = 1, Height = 2 };
+    // Nearly invisible, but it catches the mouse, so the thin line is easy to hover.
+    readonly Border hover = new Border { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
+    readonly DispatcherTimer foldSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+    bool folded = true;
+    int shown; // sessions on the island; idle ones don't count
+    string striped = "";
     readonly Dictionary<string, Row> rows = new Dictionary<string, Row>();
     readonly Dictionary<string, long> seen = new Dictionary<string, long>();
     bool muted = File.Exists(MuteFile);
@@ -373,17 +388,38 @@ class Island : Window
         ShowActivated = false;
         ResizeMode = ResizeMode.NoResize;
         Width = PanelWidth;
-        SizeToContent = SizeToContent.Height;
         Place();
 
-        var stack = new StackPanel();
-        stack.Children.Add(list);
-        panel.Background = new SolidColorBrush(Color.FromRgb(10, 10, 12));
-        panel.BorderBrush = new SolidColorBrush(Color.FromRgb(42, 42, 48));
-        panel.Child = stack;
+        // The rows and the line share one spot and cross-fade while the panel slides.
+        var body = new Grid();
+        list.Margin = new Thickness(3);
+        list.VerticalAlignment = strip.VerticalAlignment = VerticalAlignment.Top;
+        list.Opacity = 0;
+        list.IsHitTestVisible = false;
+        body.Children.Add(list);
+        body.Children.Add(strip);
+        panel.Padding = new Thickness(0);
+        panel.ClipToBounds = true;
+        panel.Height = 3;
+        panel.Background = new SolidColorBrush(Color.FromRgb(10, 10, 12)) { Opacity = 0 };
+        panel.BorderBrush = new SolidColorBrush(Color.FromRgb(42, 42, 48)) { Opacity = 0 };
+        panel.Child = body;
         panel.Cursor = Cursors.Hand;
-        Content = panel;
+        hover.Child = panel;
+        hover.VerticalAlignment = VerticalAlignment.Top;
+        hover.Padding = new Thickness(0, 0, 0, 9);
+        Content = hover;
         Shape();
+
+        hover.MouseEnter += delegate { foldSoon.Stop(); Fold(false); };
+        hover.MouseLeave += delegate { foldSoon.Start(); };
+        // A short delay, so brushing past the edge doesn't make it snap shut.
+        foldSoon.Tick += delegate
+        {
+            if (pressed || (panel.ContextMenu != null && panel.ContextMenu.IsOpen)) return;
+            foldSoon.Stop();
+            if (!hover.IsMouseOver) Fold(true);
+        };
 
         panel.MouseLeftButtonDown += Press;
         panel.MouseMove += Drag;
@@ -429,6 +465,47 @@ class Island : Window
         bool docked = Top == 0;
         panel.CornerRadius = docked ? new CornerRadius(0, 0, 11, 11) : new CornerRadius(11);
         panel.BorderThickness = new Thickness(1, docked ? 0 : 1, 1, 1);
+        // Round the line's ends; when docked, only the bottom corners show.
+        strip.Clip = new RectangleGeometry(new Rect(0, docked ? -1 : 0, PanelWidth, docked ? 3 : 2), 1, 1);
+    }
+
+    void Fold(bool fold)
+    {
+        folded = fold;
+        list.IsHitTestVisible = !fold;
+        Glide(panel, FrameworkElement.HeightProperty, PanelHeight());
+        Glide(list, UIElement.OpacityProperty, fold ? 0 : 1);
+        Glide(strip, UIElement.OpacityProperty, fold ? 1 : 0);
+        Glide(panel.Background, Brush.OpacityProperty, fold ? 0 : 1);
+        Glide(panel.BorderBrush, Brush.OpacityProperty, fold ? 0 : 1);
+    }
+
+    double PanelHeight()
+    {
+        double border = panel.BorderThickness.Top + panel.BorderThickness.Bottom;
+        return border + (folded ? 2 : shown * 22 + 6);
+    }
+
+    // Starts from wherever it is now, so turning back halfway never jumps.
+    static void Glide(IAnimatable target, DependencyProperty property, double to)
+    {
+        target.BeginAnimation(property, new DoubleAnimation(to, TimeSpan.FromMilliseconds(280))
+        { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+    }
+
+    void Stripe(List<Session> sessions)
+    {
+        var shown = sessions.Where(s => s.state != "idle").ToList();
+        string key = string.Join("|", shown.Select(s => s.state));
+        if (key == striped) return; // leave running pulses alone
+        striped = key;
+        strip.Children.Clear();
+        foreach (Session s in shown)
+        {
+            var piece = new Rectangle { Fill = new SolidColorBrush(Ui.ColorOf(s.state)), Margin = new Thickness(strip.Children.Count == 0 ? 0 : 2, 0, 0, 0) };
+            Ui.Pulse(piece, s.state);
+            strip.Children.Add(piece);
+        }
     }
 
     Point ScreenPoint()
@@ -464,6 +541,7 @@ class Island : Window
         pressed = false;
         Point at = a.GetPosition(list);
         panel.ReleaseMouseCapture();
+        foldSoon.Start(); // the pointer may have ended up outside
         if (dragged)
         {
             Directory.CreateDirectory(Store.Root);
@@ -527,7 +605,12 @@ class Island : Window
                 alert = s.state;
         }
         first = false;
-        panel.Visibility = sessions.All(s => s.state == "idle") ? Visibility.Collapsed : Visibility.Visible; // nothing to show, nothing on screen
+        Stripe(sessions);
+        int count = sessions.Count(s => s.state != "idle");
+        // Sized for the open island ahead of time: resizing a window mid-animation stutters.
+        Height = count * 22 + 24;
+        if (count != shown) { shown = count; Glide(panel, FrameworkElement.HeightProperty, PanelHeight()); }
+        hover.Visibility = sessions.All(s => s.state == "idle") ? Visibility.Collapsed : Visibility.Visible; // nothing to show, nothing on screen
         if (alert != null && !muted) Chime(alert);
 
         IntPtr h = new WindowInteropHelper(this).Handle;
@@ -575,6 +658,7 @@ class Island : Window
         menu.Items.Add(mute);
         menu.Items.Add(dock);
         menu.Items.Add(quit);
+        menu.Closed += delegate { foldSoon.Start(); };
         panel.ContextMenu = menu;
         Native.SetForegroundWindow(new WindowInteropHelper(this).Handle); // so clicking away closes the menu
         menu.IsOpen = true;
